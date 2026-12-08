@@ -11,7 +11,7 @@ import {
 import { CheckCircle2, Download, Plus, XCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { PlacementDriveRecord } from '../types/placeiq.ts';
-import { parseJsonResponse } from '../utils/api.ts';
+import { parseJsonResponse, resolveApiUrl } from '../utils/api.ts';
 import { calculateEligibility, csvEscapeRow, formatCtcRange } from '../utils/resumeAnalytics.ts';
 
 type AdminTab = 'analytics' | 'drives' | 'approvals';
@@ -89,7 +89,7 @@ export const AdminDashboard: React.FC = () => {
   const handleExportCsv = async () => {
     try {
       if (idToken) {
-        const res = await fetch('/api/admin/reports/export', {
+        const res = await fetch(resolveApiUrl('/api/admin/reports/export'), {
           headers: { Authorization: `Bearer ${idToken}` },
         });
         if (res.ok) {
@@ -126,7 +126,7 @@ export const AdminDashboard: React.FC = () => {
   const handleJobApproval = async (jobId: number, status: 'approved' | 'rejected') => {
     try {
       if (idToken) {
-        await fetch(`/api/admin/jobs/${jobId}/approval`, {
+        await fetch(resolveApiUrl(`/api/admin/jobs/${jobId}/approval`), {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -166,7 +166,7 @@ export const AdminDashboard: React.FC = () => {
 
     try {
       if (idToken) {
-        const res = await fetch('/api/admin/drives', {
+        const res = await fetch(resolveApiUrl('/api/admin/drives'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

@@ -10,12 +10,9 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { ResumeAnalysisRecord } from '../types/placeiq.ts';
-import { parseJsonResponse } from '../utils/api.ts';
+import { diagnoseFetchError, parseJsonResponse, resolveApiUrl } from '../utils/api.ts';
 import { extractResumeTextInBrowser } from '../utils/clientFileParser.ts';
-import {
-  buildDeterministicFallbackAnalysis,
-  validateFileMetadata,
-} from '../utils/resumeAnalytics.ts';
+import { validateFileMetadata } from '../utils/resumeAnalytics.ts';
 import {
   CategoryRadarChart,
   CircularScoreGauge,
@@ -76,6 +73,7 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isSubmittingRef = useRef(false);
   const [targetRole, setTargetRole] = useState<string>('Software Engineer');
   const [resumeText, setResumeText] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -117,17 +115,23 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
   };
 
   const runAnalysis = async () => {
+    if (isSubmittingRef.current || loading) return;
+
     setErrorMsg(null);
     if (!selectedFile && resumeText.trim().length < 40) {
       setErrorMsg('Upload a PDF/DOCX resume or paste at least 40 characters of resume text.');
       return;
     }
 
+    isSubmittingRef.current = true;
     setLoading(true);
     setProgressStep(1);
     const timer = setInterval(() => {
       setProgressStep((p) => (p < 3 ? p + 1 : p));
     }, 650);
+
+    const controller = new AbortController();
+    const requestTimeout = setTimeout(() => controller.abort(), 45_000);
 
     try {
       let preExtractedText = resumeText.trim();
@@ -143,45 +147,26 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
             ? 'pdf'
             : 'txt';
 
-      const endpoint = idToken ? '/api/resumes/upload' : '/api/public/demo-analyze';
+      const endpoint = resolveApiUrl(idToken ? '/api/resumes/upload' : '/api/public/demo-analyze');
       const baseHeaders: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
-
-      const applyClientFallbackAnalysis = (textSource: string) => {
-        const fallback = buildDeterministicFallbackAnalysis(
-          textSource,
-          targetRole,
-          jobDescription.trim() || undefined
-        );
-        const demoId = Date.now();
-        const fallbackRecord: ResumeAnalysisRecord = {
-          id: demoId,
-          resumeId: demoId,
-          userId: 0,
-          createdAt: new Date().toISOString(),
-          ...fallback,
-        };
-        setActiveAnalysis(fallbackRecord);
-        setResumes((prev) => [
-          {
-            id: demoId,
-            userId: 0,
-            fileName: selectedFile?.name || `${targetRole.replace(/\s+/g, '_')}_Draft.txt`,
-            fileType: detectedExt,
-            fileSize: selectedFile?.size || textSource.length,
-            extractedText: textSource.slice(0, 400),
-            targetRole,
-            version: prev.length + 1,
-            createdAt: new Date().toISOString(),
-          },
-          ...prev,
-        ]);
-        setAnalyses((prev) => [fallbackRecord, ...prev]);
-        addToast('success', `Analysis complete — Overall Score ${fallbackRecord.overallScore}/100`);
-      };
 
       let response: Response;
       try {
-        if (preExtractedText.length >= 40) {
+        if (selectedFile && selectedFile.size <= 4 * 1024 * 1024) {
+          const formData = new FormData();
+          formData.append('targetRole', targetRole);
+          if (jobDescription.trim()) formData.append('jobDescription', jobDescription.trim());
+          formData.append('file', selectedFile);
+          if (preExtractedText.length >= 40) {
+            formData.append('resumeText', preExtractedText);
+          }
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: baseHeaders,
+            body: formData,
+            signal: controller.signal,
+          });
+        } else if (preExtractedText.length >= 40) {
           response = await fetch(endpoint, {
             method: 'POST',
             headers: {
@@ -196,6 +181,7 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
               fileType: detectedExt,
               fileSize: selectedFile?.size,
             }),
+            signal: controller.signal,
           });
         } else {
           const formData = new FormData();
@@ -206,14 +192,12 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
             method: 'POST',
             headers: baseHeaders,
             body: formData,
+            signal: controller.signal,
           });
         }
       } catch (networkErr) {
-        if (preExtractedText.length >= 40) {
-          applyClientFallbackAnalysis(preExtractedText);
-          return;
-        }
-        throw networkErr;
+        const diagnosedMessage = await diagnoseFetchError(networkErr);
+        throw new Error(diagnosedMessage);
       }
 
       const parsed = await parseJsonResponse<{
@@ -224,18 +208,6 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
       }>(response);
 
       if (!parsed.ok || !parsed.data?.analysis) {
-        if (preExtractedText.length >= 40 && (parsed.isEndpointMissing || parsed.status >= 500)) {
-          applyClientFallbackAnalysis(preExtractedText);
-          return;
-        }
-        if (parsed.isEndpointMissing) {
-          const fallbackError =
-            parsed.status >= 500
-              ? parsed.error ||
-                'Serverless PDF/DOCX processing encountered a temporary error. Please paste your resume text below to run an instant analysis.'
-              : 'PDF/DOCX upload API is unavailable on this host (HTTP 404). Paste your resume text below to run an instant analysis.';
-          throw new Error(fallbackError);
-        }
         throw new Error(parsed.error || 'Resume analysis failed.');
       }
 
@@ -269,9 +241,10 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
     } catch (err: any) {
       const msg = err?.message || 'Unable to process resume right now.';
       setErrorMsg(msg);
-      addToast('error', msg);
     } finally {
+      clearTimeout(requestTimeout);
       clearInterval(timer);
+      isSubmittingRef.current = false;
       setLoading(false);
       setProgressStep(0);
     }
@@ -280,7 +253,7 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
   const handleDeleteVersion = async (resumeId: number) => {
     try {
       if (idToken) {
-        const res = await fetch(`/api/resumes/${resumeId}`, {
+        const res = await fetch(resolveApiUrl(`/api/resumes/${resumeId}`), {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${idToken}` },
         });

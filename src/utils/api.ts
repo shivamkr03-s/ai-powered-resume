@@ -7,6 +7,88 @@ export interface ParsedApiResult<T = unknown> {
 }
 
 /**
+ * Resolves an API path against optional VITE_API_URL for split-origin deployments,
+ * defaulting to same-origin relative paths when unset.
+ */
+export function resolveApiUrl(path: string, configuredBaseUrl?: string): string {
+  const envBase =
+    configuredBaseUrl !== undefined
+      ? configuredBaseUrl
+      : ((import.meta as any)?.env?.VITE_API_URL as string | undefined) || '';
+  const cleanBase = envBase.trim().replace(/\/+$/, '');
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return cleanBase ? `${cleanBase}${normalizedPath}` : normalizedPath;
+}
+
+/**
+ * Translates low-level fetch errors (e.g. TypeError: Failed to fetch, AbortError)
+ * into specific, user-actionable diagnostic messages.
+ */
+export function classifyFetchException(
+  err: unknown,
+  options: { isOffline?: boolean; healthReachable?: boolean } = {}
+): string {
+  if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') {
+    return 'The analysis request timed out while waiting for the server. Please try again.';
+  }
+
+  if (options.isOffline) {
+    return 'You appear to be offline. Please check your internet connection and retry.';
+  }
+
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const isNetworkFailure =
+    err instanceof TypeError || /failed to fetch|networkerror|load failed|fetch failed/i.test(rawMsg);
+
+  if (isNetworkFailure) {
+    if (options.healthReachable === true) {
+      return 'The resume upload request was interrupted before completing (CORS, payload size, or server timeout). Try a smaller text-based PDF/DOCX or paste your resume text.';
+    }
+    return 'Unable to reach the PlaceIQ analysis backend. Ensure the backend server is running and accessible, then try again.';
+  }
+
+  return rawMsg || 'Unable to process resume right now.';
+}
+
+/**
+ * Runs a quick /api/health check when fetch fails with a network exception so the UI
+ * can distinguish an unreachable/down backend from a connection/CORS interruption.
+ */
+export async function diagnoseFetchError(err: unknown): Promise<string> {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline) {
+    return classifyFetchException(err, { isOffline: true });
+  }
+
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  const isNetworkFailure =
+    err instanceof TypeError || /failed to fetch|networkerror|load failed|fetch failed/i.test(rawMsg);
+
+  if (!isNetworkFailure) {
+    return classifyFetchException(err, {});
+  }
+
+  let healthReachable = false;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const healthRes = await fetch(resolveApiUrl('/api/health'), {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      healthReachable = healthRes.ok;
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    healthReachable = false;
+  }
+
+  return classifyFetchException(err, { isOffline: false, healthReachable });
+}
+
+/**
  * Safely parses an HTTP Response without ever throwing a raw JSON.parse
  * SyntaxError (such as `Unexpected token 'T', "The page c"... is not valid JSON`)
  * when a host/proxy returns plain-text 404, HTML error pages, or empty bodies.
@@ -70,7 +152,7 @@ export async function parseJsonResponse<T = Record<string, any>>(
       ok: false,
       status: response.status || 404,
       data: null,
-      error: 'The analysis API route is unavailable on this deployment (HTTP 404).',
+      error: 'The PlaceIQ analysis API route is unavailable on this host (HTTP 404). Verify the backend server is deployed and running.',
       isEndpointMissing: true,
     };
   }
@@ -100,7 +182,7 @@ export async function parseJsonResponse<T = Record<string, any>>(
       ok: false,
       status: response.status || 500,
       data: null,
-      error: 'The serverless analysis handler encountered an error. Please try pasting your resume text or re-uploading.',
+      error: 'The backend analysis service encountered an internal server error (HTTP 500). Check server logs and API environment configuration, or paste resume text directly.',
       isEndpointMissing: true,
     };
   }

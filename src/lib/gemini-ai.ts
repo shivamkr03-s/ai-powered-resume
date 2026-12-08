@@ -46,8 +46,13 @@ async function withRetries<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T>
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       return await fn();
-    } catch (err) {
+    } catch (err: any) {
       lastError = err;
+      const msg = String(err?.message || '');
+      const status = err?.status || err?.code;
+      if (/timed out/i.test(msg) || status === 401 || status === 403 || status === 400) {
+        break;
+      }
       if (attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 400 * attempt));
       }
@@ -80,7 +85,7 @@ export async function analyzeResumeWithAI(
     ].join('\n\n');
 
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-    const timeoutMs = isServerless ? 8000 : 18000;
+    const timeoutMs = isServerless ? 8000 : 12000;
     const attempts = isServerless ? 1 : 2;
 
     const response = await withRetries(

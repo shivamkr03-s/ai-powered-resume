@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Calendar, Check, FileSpreadsheet, Plus, Search, Upload, X } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { JobRecord } from '../types/placeiq.ts';
-import { parseJsonResponse } from '../utils/api.ts';
+import { parseJsonResponse, resolveApiUrl } from '../utils/api.ts';
 import { extractResumeTextInBrowser } from '../utils/clientFileParser.ts';
 import { computeKeywordMatch, filterCandidates, formatCtcRange } from '../utils/resumeAnalytics.ts';
 
@@ -102,7 +102,7 @@ export const RecruiterDashboard: React.FC = () => {
 
     try {
       if (idToken) {
-        const res = await fetch('/api/recruiter/jobs', {
+        const res = await fetch(resolveApiUrl('/api/recruiter/jobs'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -158,7 +158,7 @@ export const RecruiterDashboard: React.FC = () => {
   const handleDecision = async (appId: number, status: 'Shortlisted' | 'Rejected') => {
     try {
       if (idToken) {
-        await fetch(`/api/applications/${appId}`, {
+        await fetch(resolveApiUrl(`/api/applications/${appId}`), {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -184,7 +184,7 @@ export const RecruiterDashboard: React.FC = () => {
 
     try {
       if (idToken) {
-        await fetch('/api/recruiter/interviews', {
+        await fetch(resolveApiUrl('/api/recruiter/interviews'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -225,7 +225,7 @@ export const RecruiterDashboard: React.FC = () => {
         const formData = new FormData();
         formData.append('jobDescription', bulkJd);
         bulkFiles.forEach((f) => formData.append('files', f));
-        const res = await fetch('/api/recruiter/bulk-screen', {
+        const res = await fetch(resolveApiUrl('/api/recruiter/bulk-screen'), {
           method: 'POST',
           headers: { Authorization: `Bearer ${idToken}` },
           body: formData,

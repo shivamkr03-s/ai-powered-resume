@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { extractPdfTextPureJs } from '../lib/fileParser.ts';
-import { parseJsonResponse } from './api.ts';
+import { extractPdfTextPureJs, extractResumeText } from '../lib/fileParser.ts';
+import { classifyFetchException, parseJsonResponse, resolveApiUrl } from './api.ts';
 import { extractPdfTextPureJsBrowser } from './clientFileParser.ts';
 import {
   calculateEligibility,
@@ -188,6 +188,46 @@ test('extractPdfTextPureJsBrowser decodes compressed PDF streams using Web Decom
   const extracted = await extractPdfTextPureJsBrowser(new Uint8Array(compressedPdf));
   assert.ok(extracted.includes('Shivam Kumar - Backend Developer'));
   assert.ok(extracted.includes('Node.js, PostgreSQL, Redis'));
+});
+
+test('resolveApiUrl resolves relative and VITE_API_URL-configured paths cleanly', () => {
+  assert.equal(resolveApiUrl('/api/public/demo-analyze', ''), '/api/public/demo-analyze');
+  assert.equal(resolveApiUrl('api/public/demo-analyze', ''), '/api/public/demo-analyze');
+  assert.equal(
+    resolveApiUrl('/api/public/demo-analyze', 'https://api.placeiq.example.com/'),
+    'https://api.placeiq.example.com/api/public/demo-analyze'
+  );
+});
+
+test('classifyFetchException translates AbortError, offline, and Failed to fetch into meaningful messages', () => {
+  const abortErr = Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' });
+  const abortMsg = classifyFetchException(abortErr);
+  assert.match(abortMsg, /timed out/i);
+
+  const offlineMsg = classifyFetchException(new TypeError('Failed to fetch'), { isOffline: true });
+  assert.match(offlineMsg, /offline/i);
+  assert.ok(!/failed to fetch/i.test(offlineMsg));
+
+  const unreachableMsg = classifyFetchException(new TypeError('Failed to fetch'), {
+    isOffline: false,
+    healthReachable: false,
+  });
+  assert.match(unreachableMsg, /backend/i);
+  assert.ok(!/failed to fetch/i.test(unreachableMsg));
+
+  const corsOrUploadMsg = classifyFetchException(new TypeError('Failed to fetch'), {
+    isOffline: false,
+    healthReachable: true,
+  });
+  assert.match(corsOrUploadMsg, /CORS|interrupted|payload/i);
+  assert.ok(!/failed to fetch/i.test(corsOrUploadMsg));
+});
+
+test('extractResumeText rejects corrupted/non-PDF bytes cleanly', async () => {
+  await assert.rejects(
+    () => extractResumeText(Buffer.from('not actually a pdf file content'), 'pdf'),
+    /Invalid or corrupted PDF/i
+  );
 });
 
 

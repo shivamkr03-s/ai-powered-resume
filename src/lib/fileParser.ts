@@ -194,6 +194,11 @@ export async function extractResumeText(
     }
   }
 
+  const headerSnippet = buffer.subarray(0, 1024).toString('latin1');
+  if (!headerSnippet.includes('%PDF-')) {
+    throw new Error('Invalid or corrupted PDF file. Please upload a valid PDF or DOCX document.');
+  }
+
   // On Vercel Lambda, skip heavyweight pdf-parse/@napi-rs/canvas to prevent Lambda crashes and bundle bloat;
   // use pure-JS zlib extraction + Gemini multimodal PDF extraction (and browser pre-extraction).
   if (!process.env.VERCEL) {

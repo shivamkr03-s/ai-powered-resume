@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { ApplicationRecord, ApplicationStatus, JobRecord, MockInterviewRecord } from '../types/placeiq.ts';
-import { parseJsonResponse } from '../utils/api.ts';
+import { parseJsonResponse, resolveApiUrl } from '../utils/api.ts';
 import { calculateEligibility, formatCtcRange } from '../utils/resumeAnalytics.ts';
 import { ResumeAnalyserView } from './ResumeAnalyserView.tsx';
 
@@ -195,7 +195,7 @@ export const CandidateDashboard: React.FC = () => {
 
     try {
       if (idToken) {
-        const res = await fetch('/api/candidate/profile', {
+        const res = await fetch(resolveApiUrl('/api/candidate/profile'), {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
@@ -251,7 +251,7 @@ export const CandidateDashboard: React.FC = () => {
 
     try {
       if (idToken) {
-        const res = await fetch('/api/applications', {
+        const res = await fetch(resolveApiUrl('/api/applications'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -288,7 +288,7 @@ export const CandidateDashboard: React.FC = () => {
   const handleMoveStatus = async (appId: number, status: ApplicationStatus) => {
     try {
       if (idToken) {
-        await fetch(`/api/applications/${appId}`, {
+        await fetch(resolveApiUrl(`/api/applications/${appId}`), {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -316,7 +316,7 @@ export const CandidateDashboard: React.FC = () => {
     try {
       const role = activeCandidate?.targetRole || 'Software Engineer';
       if (idToken) {
-        const res = await fetch('/api/candidate/mock-interviews', {
+        const res = await fetch(resolveApiUrl('/api/candidate/mock-interviews'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -373,7 +373,7 @@ export const CandidateDashboard: React.FC = () => {
     setCoverLoading(true);
     try {
       if (idToken) {
-        const res = await fetch('/api/candidate/cover-letter', {
+        const res = await fetch(resolveApiUrl('/api/candidate/cover-letter'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

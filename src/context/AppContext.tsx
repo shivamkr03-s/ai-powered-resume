@@ -14,7 +14,7 @@ import type {
   UserRole,
   UserSummary,
 } from '../types/placeiq.ts';
-import { parseJsonResponse } from '../utils/api.ts';
+import { parseJsonResponse, resolveApiUrl } from '../utils/api.ts';
 
 export type ActivePage = 'landing' | 'analyser' | 'candidate' | 'recruiter' | 'admin';
 
@@ -135,7 +135,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshOverview = useCallback(async () => {
     setDataLoading(true);
     try {
-      const res = await fetch('/api/public/overview');
+      const res = await fetch(resolveApiUrl('/api/public/overview'));
       const parsed = await parseJsonResponse<typeof DEMO_PUBLIC_OVERVIEW>(res);
       const data = parsed.ok && parsed.data ? parsed.data : DEMO_PUBLIC_OVERVIEW;
       setJobs(data.jobs || []);
@@ -170,7 +170,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const token = await fbUser.getIdToken();
           setIdToken(token);
-          const res = await fetch('/api/auth/me', {
+          const res = await fetch(resolveApiUrl('/api/auth/me'), {
             headers: { Authorization: `Bearer ${token}` },
           });
           const meParsed = await parseJsonResponse<{ user?: UserSummary }>(res);
@@ -178,9 +178,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setCurrentUser(meParsed.data.user);
             setActiveRole((meParsed.data.user.role as UserRole) || 'candidate');
             const [resumesRes, appsRes, mockRes] = await Promise.all([
-              fetch('/api/resumes', { headers: { Authorization: `Bearer ${token}` } }),
-              fetch('/api/applications', { headers: { Authorization: `Bearer ${token}` } }),
-              fetch('/api/candidate/mock-interviews', { headers: { Authorization: `Bearer ${token}` } }),
+              fetch(resolveApiUrl('/api/resumes'), { headers: { Authorization: `Bearer ${token}` } }),
+              fetch(resolveApiUrl('/api/applications'), { headers: { Authorization: `Bearer ${token}` } }),
+              fetch(resolveApiUrl('/api/candidate/mock-interviews'), { headers: { Authorization: `Bearer ${token}` } }),
             ]);
             const [rParsed, aParsed, mParsed] = await Promise.all([
               parseJsonResponse<{ resumes?: ResumeRecord[]; analyses?: ResumeAnalysisRecord[] }>(resumesRes),
@@ -239,7 +239,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveRole(role);
       if (idToken) {
         try {
-          const res = await fetch('/api/auth/role', {
+          const res = await fetch(resolveApiUrl('/api/auth/role'), {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',

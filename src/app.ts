@@ -35,7 +35,34 @@ import {
 } from './utils/resumeAnalytics.ts';
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+
+const configuredOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    if (configuredOrigins.length === 0 || configuredOrigins.includes(origin) || configuredOrigins.includes('*')) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  res.setHeader('Access-Control-Max-Age', '86400');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  next();
+});
+
+app.use(express.json({ limit: '4mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // Simple sliding-window rate limiter for AI endpoints
 const aiRateStore = new Map<string, number[]>();
@@ -106,6 +133,10 @@ app.get('/api/public/overview', async (_req, res) => {
       })
       .from(users);
 
+    if (allJobs.length === 0 && allAnalyses.length === 0) {
+      return res.json(DEMO_PUBLIC_OVERVIEW);
+    }
+
     res.json({
       jobs: allJobs,
       candidates: allProfiles.map((p) => {
@@ -149,7 +180,18 @@ app.post('/api/public/demo-analyze', rateLimitAI(15, 60_000), upload.single('fil
       if (!check.valid) {
         return res.status(400).json({ error: check.error });
       }
-      resumeText = await extractResumeText(req.file.buffer, check.extension);
+      try {
+        resumeText = await extractResumeText(req.file.buffer, check.extension);
+      } catch (parseErr: any) {
+        const isCorruptHeader = /Invalid or corrupted PDF/i.test(parseErr?.message || '');
+        const fallbackBodyText =
+          typeof req.body?.resumeText === 'string' ? sanitizeTextInput(req.body.resumeText, 18000) : '';
+        if (!isCorruptHeader && fallbackBodyText.length >= 40) {
+          resumeText = fallbackBodyText;
+        } else {
+          throw parseErr;
+        }
+      }
     } else if (typeof req.body?.resumeText === 'string') {
       resumeText = sanitizeTextInput(req.body.resumeText, 18000);
     }
@@ -252,7 +294,18 @@ app.post('/api/resumes/upload', requireAuth, rateLimitAI(15, 60_000), upload.sin
       fileName = req.file.originalname;
       fileType = check.extension;
       fileSize = req.file.size;
-      extractedText = await extractResumeText(req.file.buffer, check.extension);
+      try {
+        extractedText = await extractResumeText(req.file.buffer, check.extension);
+      } catch (parseErr: any) {
+        const isCorruptHeader = /Invalid or corrupted PDF/i.test(parseErr?.message || '');
+        const fallbackBodyText =
+          typeof req.body?.resumeText === 'string' ? sanitizeTextInput(req.body.resumeText, 18000) : '';
+        if (!isCorruptHeader && fallbackBodyText.length >= 40) {
+          extractedText = fallbackBodyText;
+        } else {
+          throw parseErr;
+        }
+      }
     } else if (typeof req.body?.resumeText === 'string') {
       extractedText = sanitizeTextInput(req.body.resumeText, 18000);
       if (typeof req.body?.fileName === 'string' && req.body.fileName.trim()) {
