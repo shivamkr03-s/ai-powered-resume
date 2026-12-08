@@ -1,0 +1,6 @@
+{
+  "name": "PlaceIQ",
+  "description": "AI-powered resume analyser and campus placement platform connecting candidates, recruiters, and placement officers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
