@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { extractPdfTextPureJs } from '../lib/fileParser.ts';
 import { parseJsonResponse } from './api.ts';
+import { extractPdfTextPureJsBrowser } from './clientFileParser.ts';
 import {
   calculateEligibility,
   computeKeywordMatch,
@@ -172,6 +173,21 @@ test('extractPdfTextPureJs decodes compressed and uncompressed PDF text streams'
   const extracted = extractPdfTextPureJs(compressedPdf);
   assert.ok(extracted.includes('Rishu Raj - Software Engineer'));
   assert.ok(extracted.includes('TypeScript, PostgreSQL, Docker'));
+});
+
+test('extractPdfTextPureJsBrowser decodes compressed PDF streams using Web DecompressionStream', async () => {
+  const pdfStreamContent =
+    'BT /F1 12 Tf 72 720 Td (Shivam Kumar - Backend Developer) Tj 0 -18 Td [(Node.js, ) 10 (PostgreSQL, Redis)] TJ ET';
+  const compressed = zlib.deflateSync(Buffer.from(pdfStreamContent, 'latin1'));
+  const compressedPdf = Buffer.concat([
+    Buffer.from('%PDF-1.4\n1 0 obj << /Length ' + compressed.length + ' /Filter /FlateDecode >>\nstream\n', 'latin1'),
+    compressed,
+    Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1'),
+  ]);
+
+  const extracted = await extractPdfTextPureJsBrowser(new Uint8Array(compressedPdf));
+  assert.ok(extracted.includes('Shivam Kumar - Backend Developer'));
+  assert.ok(extracted.includes('Node.js, PostgreSQL, Redis'));
 });
 
 

@@ -135,23 +135,29 @@ async function extractPdfTextViaGemini(buffer: Buffer): Promise<string> {
       apiKey: process.env.GEMINI_API_KEY,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: [
-        {
-          inlineData: {
-            mimeType: 'application/pdf',
-            data: buffer.toString('base64'),
+    const timeoutMs = process.env.VERCEL ? 7500 : 18000;
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: buffer.toString('base64'),
+            },
           },
+          {
+            text: 'Extract all readable text from this resume PDF verbatim in clean plain text. Preserve headings, contact details, bullet points, dates, and metrics. Return only the extracted text.',
+          },
+        ],
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
-        {
-          text: 'Extract all readable text from this resume PDF verbatim in clean plain text. Preserve headings, contact details, bullet points, dates, and metrics. Return only the extracted text.',
-        },
-      ],
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+      }),
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Gemini PDF extraction timed out')), timeoutMs)
+      ),
+    ]);
     return sanitizeTextInput(response.text || '');
   } catch (err) {
     console.error('Gemini PDF extraction fallback error:', err);
@@ -173,7 +179,8 @@ export async function extractResumeText(
 
   if (extension === 'docx') {
     try {
-      const mammoth = (await import('mammoth')).default;
+      const mammothMod = await import('mammoth');
+      const mammoth = (mammothMod as any).default || mammothMod;
       const result = await mammoth.extractRawText({ buffer });
       const text = sanitizeTextInput(result.value || '');
       if (text.length < 40) {
@@ -187,32 +194,37 @@ export async function extractResumeText(
     }
   }
 
-  // PDF parsing: lazy-load pdf-parse with DOMMatrix polyfill & inline worker + serverless fallbacks
-  let parser: any = null;
-  try {
-    ensurePdfBrowserPolyfills();
-    const { PDFParse } = await import('pdf-parse');
+  // On Vercel Lambda, skip heavyweight pdf-parse/@napi-rs/canvas to prevent Lambda crashes and bundle bloat;
+  // use pure-JS zlib extraction + Gemini multimodal PDF extraction (and browser pre-extraction).
+  if (!process.env.VERCEL) {
+    let parser: any = null;
     try {
-      const workerMod = await import('pdf-parse/worker');
-      if (typeof workerMod.getData === 'function' && typeof PDFParse.setWorker === 'function') {
-        PDFParse.setWorker(workerMod.getData());
+      ensurePdfBrowserPolyfills();
+      const pdfParsePkg = ['pdf', 'parse'].join('-');
+      const workerPkg = [pdfParsePkg, 'worker'].join('/');
+      const { PDFParse } = await import(/* @vite-ignore */ pdfParsePkg);
+      try {
+        const workerMod = await import(/* @vite-ignore */ workerPkg);
+        if (typeof workerMod.getData === 'function' && typeof PDFParse.setWorker === 'function') {
+          PDFParse.setWorker(workerMod.getData());
+        }
+      } catch {
+        // Ignore worker setup failure and proceed with default worker resolution
       }
-    } catch {
-      // Ignore worker setup failure and proceed with default worker resolution
-    }
 
-    parser = new PDFParse({ data: new Uint8Array(buffer) });
-    const data = await parser.getText();
-    const cleaned = (data?.text || '').replace(/\s*--\s*\d+\s+of\s+\d+\s*--\s*/g, '\n');
-    const text = sanitizeTextInput(cleaned);
-    if (text.length >= 40) {
-      return text;
-    }
-  } catch (err) {
-    console.error('pdf-parse extraction error (attempting pure-JS / AI fallback):', err);
-  } finally {
-    if (parser && typeof parser.destroy === 'function') {
-      await parser.destroy().catch(() => {});
+      parser = new PDFParse({ data: new Uint8Array(buffer) });
+      const data = await parser.getText();
+      const cleaned = (data?.text || '').replace(/\s*--\s*\d+\s+of\s+\d+\s*--\s*/g, '\n');
+      const text = sanitizeTextInput(cleaned);
+      if (text.length >= 40) {
+        return text;
+      }
+    } catch (err) {
+      console.error('pdf-parse extraction error (attempting pure-JS / AI fallback):', err);
+    } finally {
+      if (parser && typeof parser.destroy === 'function') {
+        await parser.destroy().catch(() => {});
+      }
     }
   }
 

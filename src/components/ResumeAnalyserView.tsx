@@ -11,6 +11,7 @@ import {
 import { useApp } from '../context/AppContext.tsx';
 import type { ResumeAnalysisRecord } from '../types/placeiq.ts';
 import { parseJsonResponse } from '../utils/api.ts';
+import { extractResumeTextInBrowser } from '../utils/clientFileParser.ts';
 import {
   buildDeterministicFallbackAnalysis,
   validateFileMetadata,
@@ -129,23 +130,91 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
     }, 650);
 
     try {
-      const formData = new FormData();
-      formData.append('targetRole', targetRole);
-      if (jobDescription.trim()) formData.append('jobDescription', jobDescription.trim());
-      if (selectedFile) {
-        formData.append('file', selectedFile);
-      } else {
-        formData.append('resumeText', resumeText.trim());
+      let preExtractedText = resumeText.trim();
+      if (selectedFile && preExtractedText.length < 40) {
+        preExtractedText = await extractResumeTextInBrowser(selectedFile);
       }
 
-      const endpoint = idToken ? '/api/resumes/upload' : '/api/public/demo-analyze';
-      const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+      const detectedExt: 'pdf' | 'docx' | 'txt' = selectedFile?.name.toLowerCase().endsWith('.docx')
+        ? 'docx'
+        : selectedFile?.name.toLowerCase().endsWith('.txt')
+          ? 'txt'
+          : selectedFile
+            ? 'pdf'
+            : 'txt';
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: formData,
-      });
+      const endpoint = idToken ? '/api/resumes/upload' : '/api/public/demo-analyze';
+      const baseHeaders: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+
+      const applyClientFallbackAnalysis = (textSource: string) => {
+        const fallback = buildDeterministicFallbackAnalysis(
+          textSource,
+          targetRole,
+          jobDescription.trim() || undefined
+        );
+        const demoId = Date.now();
+        const fallbackRecord: ResumeAnalysisRecord = {
+          id: demoId,
+          resumeId: demoId,
+          userId: 0,
+          createdAt: new Date().toISOString(),
+          ...fallback,
+        };
+        setActiveAnalysis(fallbackRecord);
+        setResumes((prev) => [
+          {
+            id: demoId,
+            userId: 0,
+            fileName: selectedFile?.name || `${targetRole.replace(/\s+/g, '_')}_Draft.txt`,
+            fileType: detectedExt,
+            fileSize: selectedFile?.size || textSource.length,
+            extractedText: textSource.slice(0, 400),
+            targetRole,
+            version: prev.length + 1,
+            createdAt: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
+        setAnalyses((prev) => [fallbackRecord, ...prev]);
+        addToast('success', `Analysis complete — Overall Score ${fallbackRecord.overallScore}/100`);
+      };
+
+      let response: Response;
+      try {
+        if (preExtractedText.length >= 40) {
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              ...baseHeaders,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              targetRole,
+              jobDescription: jobDescription.trim() || undefined,
+              resumeText: preExtractedText,
+              fileName: selectedFile?.name,
+              fileType: detectedExt,
+              fileSize: selectedFile?.size,
+            }),
+          });
+        } else {
+          const formData = new FormData();
+          formData.append('targetRole', targetRole);
+          if (jobDescription.trim()) formData.append('jobDescription', jobDescription.trim());
+          if (selectedFile) formData.append('file', selectedFile);
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: baseHeaders,
+            body: formData,
+          });
+        }
+      } catch (networkErr) {
+        if (preExtractedText.length >= 40) {
+          applyClientFallbackAnalysis(preExtractedText);
+          return;
+        }
+        throw networkErr;
+      }
 
       const parsed = await parseJsonResponse<{
         analysis?: ResumeAnalysisRecord;
@@ -155,45 +224,11 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
       }>(response);
 
       if (!parsed.ok || !parsed.data?.analysis) {
-        // If deployed on a static-only host where /api/* returns 404, allow pasted text or .txt files to analyse client-side cleanly
+        if (preExtractedText.length >= 40 && (parsed.isEndpointMissing || parsed.status >= 500)) {
+          applyClientFallbackAnalysis(preExtractedText);
+          return;
+        }
         if (parsed.isEndpointMissing) {
-          let offlineText = resumeText.trim();
-          if (offlineText.length < 40 && selectedFile?.name.toLowerCase().endsWith('.txt')) {
-            offlineText = (await selectedFile.text()).trim();
-          }
-          if (offlineText.length >= 40) {
-            const fallback = buildDeterministicFallbackAnalysis(
-              offlineText,
-              targetRole,
-              jobDescription.trim() || undefined
-            );
-            const demoId = Date.now();
-            const fallbackRecord: ResumeAnalysisRecord = {
-              id: demoId,
-              resumeId: demoId,
-              userId: 0,
-              createdAt: new Date().toISOString(),
-              ...fallback,
-            };
-            setActiveAnalysis(fallbackRecord);
-            setResumes((prev) => [
-              {
-                id: demoId,
-                userId: 0,
-                fileName: selectedFile?.name || `${targetRole.replace(/\s+/g, '_')}_Draft.txt`,
-                fileType: 'txt',
-                fileSize: offlineText.length,
-                extractedText: offlineText.slice(0, 400),
-                targetRole,
-                version: prev.length + 1,
-                createdAt: new Date().toISOString(),
-              },
-              ...prev,
-            ]);
-            setAnalyses((prev) => [fallbackRecord, ...prev]);
-            addToast('success', `Analysis complete — Overall Score ${fallbackRecord.overallScore}/100`);
-            return;
-          }
           const fallbackError =
             parsed.status >= 500
               ? parsed.error ||
@@ -218,9 +253,9 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
             id: demoId,
             userId: 0,
             fileName: selectedFile?.name || `${targetRole.replace(/\s+/g, '_')}_Draft.txt`,
-            fileType: selectedFile?.name.endsWith('.docx') ? 'docx' : 'pdf',
+            fileType: detectedExt,
             fileSize: selectedFile?.size || resumeText.length,
-            extractedText: payload.extractedTextPreview || resumeText.slice(0, 400),
+            extractedText: payload.extractedTextPreview || preExtractedText.slice(0, 400),
             targetRole,
             version: prev.length + 1,
             createdAt: new Date().toISOString(),

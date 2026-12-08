@@ -3,7 +3,8 @@ import { Calendar, Check, FileSpreadsheet, Plus, Search, Upload, X } from 'lucid
 import { useApp } from '../context/AppContext.tsx';
 import type { JobRecord } from '../types/placeiq.ts';
 import { parseJsonResponse } from '../utils/api.ts';
-import { filterCandidates, formatCtcRange } from '../utils/resumeAnalytics.ts';
+import { extractResumeTextInBrowser } from '../utils/clientFileParser.ts';
+import { computeKeywordMatch, filterCandidates, formatCtcRange } from '../utils/resumeAnalytics.ts';
 
 type RecruiterTab = 'jobs' | 'candidates' | 'applicants' | 'bulk';
 
@@ -240,28 +241,43 @@ export const RecruiterDashboard: React.FC = () => {
         }
       }
 
-      // Deterministic demo / client screening over uploaded filenames or seeded cohort
-      const jdLower = bulkJd.toLowerCase();
-      const sourceItems =
-        bulkFiles.length > 0
-          ? bulkFiles.map((f, idx) => ({
-              fileName: f.name,
-              skills: candidates[idx % Math.max(1, candidates.length)]?.skills || ['TypeScript', 'SQL'],
-            }))
-          : candidates.map((c) => ({
-              fileName: `${c.fullName.replace(/\s+/g, '_')}_Resume.pdf`,
-              skills: c.skills,
-            }));
+      // Client-side extraction + deterministic screening over uploaded PDF/DOCX files or seeded cohort
+      if (bulkFiles.length > 0) {
+        const extracted = await Promise.all(
+          bulkFiles.map(async (f) => ({
+            fileName: f.name,
+            text: await extractResumeTextInBrowser(f),
+          }))
+        );
+        const scored = extracted
+          .map((item) => {
+            const match = computeKeywordMatch(item.text || item.fileName, bulkJd);
+            return {
+              fileName: item.fileName,
+              matchScore: match.matchScore,
+              matchedKeywords: match.matchedKeywords.slice(0, 6),
+              summary:
+                match.matchedKeywords.length > 0
+                  ? `Matches ${match.matchedKeywords.slice(0, 4).join(', ')}; missing ${match.missingKeywords.slice(0, 3).join(', ') || 'none'}.`
+                  : item.text.length >= 40
+                    ? 'Limited direct keyword overlap with the job description.'
+                    : 'Scanned PDF or short file; review manually or upload a text-based PDF.',
+            };
+          })
+          .sort((a, b) => b.matchScore - a.matchScore);
 
-      const scored = sourceItems
-        .map((item) => {
-          const matched = item.skills.filter((s) => jdLower.includes(s.toLowerCase()));
-          const matchScore = Math.min(
-            96,
-            Math.max(48, 45 + matched.length * 11)
-          );
+        setBulkResults(scored);
+        addToast('success', `Screened and ranked ${scored.length} uploaded resumes.`);
+        return;
+      }
+
+      const jdLower = bulkJd.toLowerCase();
+      const scored = candidates
+        .map((c) => {
+          const matched = c.skills.filter((s) => jdLower.includes(s.toLowerCase()));
+          const matchScore = Math.min(96, Math.max(48, 45 + matched.length * 11));
           return {
-            fileName: item.fileName,
+            fileName: `${c.fullName.replace(/\s+/g, '_')}_Resume.pdf`,
             matchScore,
             matchedKeywords: matched,
             summary:

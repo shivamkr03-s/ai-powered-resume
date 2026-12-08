@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import { desc, eq } from 'drizzle-orm';
@@ -256,7 +255,14 @@ app.post('/api/resumes/upload', requireAuth, rateLimitAI(15, 60_000), upload.sin
       extractedText = await extractResumeText(req.file.buffer, check.extension);
     } else if (typeof req.body?.resumeText === 'string') {
       extractedText = sanitizeTextInput(req.body.resumeText, 18000);
-      fileSize = Buffer.byteLength(extractedText, 'utf8');
+      if (typeof req.body?.fileName === 'string' && req.body.fileName.trim()) {
+        fileName = sanitizeTextInput(req.body.fileName, 140);
+      }
+      if (req.body?.fileType === 'pdf' || req.body?.fileType === 'docx' || req.body?.fileType === 'txt') {
+        fileType = req.body.fileType;
+      }
+      const rawSize = Number(req.body?.fileSize);
+      fileSize = Number.isFinite(rawSize) && rawSize > 0 ? Math.min(rawSize, MAX_RESUME_SIZE_BYTES) : Buffer.byteLength(extractedText, 'utf8');
     }
 
     if (extractedText.length < 40) {
