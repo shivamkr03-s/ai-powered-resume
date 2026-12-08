@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 
 function resolveFirebaseProjectId(): string {
   if (process.env.FIREBASE_PROJECT_ID) return process.env.FIREBASE_PROJECT_ID;
@@ -18,10 +18,15 @@ function resolveFirebaseProjectId(): string {
   return 'noted-audio-9lvvl';
 }
 
-if (!getApps().length) {
-  initializeApp({
-    projectId: resolveFirebaseProjectId(),
-  });
+function ensureFirebaseAdmin(): Auth {
+  if (!getApps().length) {
+    initializeApp({
+      projectId: resolveFirebaseProjectId(),
+    });
+  }
+  return getAuth();
 }
 
-export const adminAuth = getAuth();
+export const adminAuth = {
+  verifyIdToken: async (token: string) => ensureFirebaseAdmin().verifyIdToken(token),
+};

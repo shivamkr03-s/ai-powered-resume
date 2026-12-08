@@ -194,9 +194,12 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
             addToast('success', `Analysis complete — Overall Score ${fallbackRecord.overallScore}/100`);
             return;
           }
-          throw new Error(
-            'PDF/DOCX upload API is unavailable on this host (HTTP 404). Paste your resume text below to run an instant analysis.'
-          );
+          const fallbackError =
+            parsed.status >= 500
+              ? parsed.error ||
+                'Serverless PDF/DOCX processing encountered a temporary error. Please paste your resume text below to run an instant analysis.'
+              : 'PDF/DOCX upload API is unavailable on this host (HTTP 404). Paste your resume text below to run an instant analysis.';
+          throw new Error(fallbackError);
         }
         throw new Error(parsed.error || 'Resume analysis failed.');
       }

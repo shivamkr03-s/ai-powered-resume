@@ -95,6 +95,16 @@ export async function parseJsonResponse<T = Record<string, any>>(
     };
   }
 
+  if (/FUNCTION_INVOCATION_FAILED|server error has occurred/i.test(trimmed)) {
+    return {
+      ok: false,
+      status: response.status || 500,
+      data: null,
+      error: 'The serverless analysis handler encountered an error. Please try pasting your resume text or re-uploading.',
+      isEndpointMissing: true,
+    };
+  }
+
   const isHtml = /^<!doctype|<html/i.test(trimmed);
   const plainMessage =
     !isHtml && trimmed.length > 0

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
+import { extractPdfTextPureJs } from '../lib/fileParser.ts';
 import { parseJsonResponse } from './api.ts';
 import {
   calculateEligibility,
@@ -108,7 +110,7 @@ test('formatCtcRange and csvEscapeRow format output safely', () => {
   assert.equal(csvEscapeRow(['Mehta, Aarav', '8.9', 'He said "hi"']), '"Mehta, Aarav",8.9,"He said ""hi"""');
 });
 
-test('parseJsonResponse safely handles Vercel plain-text 404, HTML errors, and valid JSON', async () => {
+test('parseJsonResponse safely handles Vercel plain-text 404, FUNCTION_INVOCATION_FAILED, HTML errors, and valid JSON', async () => {
   const vercel404 = new Response('The page could not be found\n\nNOT_FOUND', {
     status: 404,
     headers: { 'content-type': 'text/plain; charset=utf-8' },
@@ -117,6 +119,19 @@ test('parseJsonResponse safely handles Vercel plain-text 404, HTML errors, and v
   assert.equal(res404.ok, false);
   assert.equal(res404.isEndpointMissing, true);
   assert.ok(res404.error && !res404.error.includes('Unexpected token'));
+
+  const vercel500 = new Response(
+    'A server error has occurred\n\nFUNCTION_INVOCATION_FAILED\nbom1::6j586-1796716060920-111a99407bba',
+    {
+      status: 500,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    }
+  );
+  const res500 = await parseJsonResponse(vercel500);
+  assert.equal(res500.ok, false);
+  assert.equal(res500.status, 500);
+  assert.equal(res500.isEndpointMissing, true);
+  assert.ok(res500.error && !res500.error.includes('FUNCTION_INVOCATION_FAILED'));
 
   const html502 = new Response('<!doctype html><html><body>Bad Gateway</body></html>', {
     status: 502,
@@ -143,4 +158,20 @@ test('parseJsonResponse safely handles Vercel plain-text 404, HTML errors, and v
   assert.equal(res200.ok, true);
   assert.equal(res200.data?.analysis.overallScore, 87);
 });
+
+test('extractPdfTextPureJs decodes compressed and uncompressed PDF text streams', () => {
+  const pdfStreamContent =
+    'BT /F1 12 Tf 72 720 Td (Rishu Raj - Software Engineer) Tj 0 -18 Td [(TypeScript, ) 10 (PostgreSQL, Docker)] TJ ET';
+  const compressed = zlib.deflateSync(Buffer.from(pdfStreamContent, 'latin1'));
+  const compressedPdf = Buffer.concat([
+    Buffer.from('%PDF-1.4\n1 0 obj << /Length ' + compressed.length + ' /Filter /FlateDecode >>\nstream\n', 'latin1'),
+    compressed,
+    Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1'),
+  ]);
+
+  const extracted = extractPdfTextPureJs(compressedPdf);
+  assert.ok(extracted.includes('Rishu Raj - Software Engineer'));
+  assert.ok(extracted.includes('TypeScript, PostgreSQL, Docker'));
+});
+
 

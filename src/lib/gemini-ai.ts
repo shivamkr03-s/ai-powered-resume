@@ -27,6 +27,20 @@ function getAiClient(): GoogleGenAI | null {
   return _aiClient;
 }
 
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function withRetries<T>(fn: () => Promise<T>, maxAttempts = 2): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -65,10 +79,16 @@ export async function analyzeResumeWithAI(
       `Resume Text:\n${cleanResume}`,
     ].join('\n\n');
 
-    const response = await withRetries(() =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const timeoutMs = isServerless ? 8000 : 18000;
+    const attempts = isServerless ? 1 : 2;
+
+    const response = await withRetries(
+      () =>
+        withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: prompt,
         config: {
           systemInstruction:
             'You are PlaceIQ Resume Evaluator, an expert technical recruiter and ATS analyst. Return strictly valid JSON matching the schema. Score realistically between 0 and 100 across ATS compatibility, content quality, formatting, keyword strength, impact/quantification, and grammar. Rewrite weak bullets with strong action verbs and realistic metric placeholders where numbers are missing.',
@@ -181,7 +201,11 @@ export async function analyzeResumeWithAI(
             ],
           },
         },
-      })
+          }),
+          timeoutMs,
+          'analyzeResumeWithAI'
+        ),
+      attempts
     );
 
     const rawJson = JSON.parse((response.text ?? '{}').trim());
