@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { DEMO_PUBLIC_OVERVIEW } from '../db/demoFallback.ts';
 import type {
   ApplicationRecord,
   CandidateProfileRecord,
@@ -13,6 +14,7 @@ import type {
   UserRole,
   UserSummary,
 } from '../types/placeiq.ts';
+import { parseJsonResponse } from '../utils/api.ts';
 
 export type ActivePage = 'landing' | 'analyser' | 'candidate' | 'recruiter' | 'admin';
 
@@ -134,8 +136,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDataLoading(true);
     try {
       const res = await fetch('/api/public/overview');
-      if (!res.ok) throw new Error('Failed to load platform data');
-      const data = await res.json();
+      const parsed = await parseJsonResponse<typeof DEMO_PUBLIC_OVERVIEW>(res);
+      const data = parsed.ok && parsed.data ? parsed.data : DEMO_PUBLIC_OVERVIEW;
       setJobs(data.jobs || []);
       setCandidates(data.candidates || []);
       setResumes(data.resumes || []);
@@ -144,12 +146,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setApplications(data.applications || []);
       setUsers(data.users || []);
     } catch (err) {
-      console.error('Overview load failed:', err);
-      addToast('error', 'Could not load placement workspace data.');
+      console.error('Overview load failed (loading demo snapshot):', err);
+      setJobs(DEMO_PUBLIC_OVERVIEW.jobs);
+      setCandidates(DEMO_PUBLIC_OVERVIEW.candidates);
+      setResumes(DEMO_PUBLIC_OVERVIEW.resumes);
+      setAnalyses(DEMO_PUBLIC_OVERVIEW.analyses);
+      setDrives(DEMO_PUBLIC_OVERVIEW.drives);
+      setApplications(DEMO_PUBLIC_OVERVIEW.applications);
+      setUsers(DEMO_PUBLIC_OVERVIEW.users);
     } finally {
       setDataLoading(false);
     }
-  }, [addToast]);
+  }, []);
 
   useEffect(() => {
     refreshOverview();
@@ -165,28 +173,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const res = await fetch('/api/auth/me', {
             headers: { Authorization: `Bearer ${token}` },
           });
-          if (res.ok) {
-            const payload = await res.json();
-            setCurrentUser(payload.user);
-            setActiveRole((payload.user?.role as UserRole) || 'candidate');
-            // Also fetch authenticated resumes & applications
+          const meParsed = await parseJsonResponse<{ user?: UserSummary }>(res);
+          if (meParsed.ok && meParsed.data?.user) {
+            setCurrentUser(meParsed.data.user);
+            setActiveRole((meParsed.data.user.role as UserRole) || 'candidate');
             const [resumesRes, appsRes, mockRes] = await Promise.all([
               fetch('/api/resumes', { headers: { Authorization: `Bearer ${token}` } }),
               fetch('/api/applications', { headers: { Authorization: `Bearer ${token}` } }),
               fetch('/api/candidate/mock-interviews', { headers: { Authorization: `Bearer ${token}` } }),
             ]);
-            if (resumesRes.ok) {
-              const rData = await resumesRes.json();
-              if (rData.resumes?.length) setResumes(rData.resumes);
-              if (rData.analyses?.length) setAnalyses(rData.analyses);
+            const [rParsed, aParsed, mParsed] = await Promise.all([
+              parseJsonResponse<{ resumes?: ResumeRecord[]; analyses?: ResumeAnalysisRecord[] }>(resumesRes),
+              parseJsonResponse<{ applications?: ApplicationRecord[] }>(appsRes),
+              parseJsonResponse<{ sessions?: MockInterviewRecord[] }>(mockRes),
+            ]);
+            if (rParsed.ok && rParsed.data) {
+              if (rParsed.data.resumes?.length) setResumes(rParsed.data.resumes);
+              if (rParsed.data.analyses?.length) setAnalyses(rParsed.data.analyses);
             }
-            if (appsRes.ok) {
-              const aData = await appsRes.json();
-              if (aData.applications?.length) setApplications(aData.applications);
+            if (aParsed.ok && aParsed.data?.applications?.length) {
+              setApplications(aParsed.data.applications);
             }
-            if (mockRes.ok) {
-              const mData = await mockRes.json();
-              if (mData.sessions?.length) setMockInterviews(mData.sessions);
+            if (mParsed.ok && mParsed.data?.sessions?.length) {
+              setMockInterviews(mParsed.data.sessions);
             }
           }
         } catch (err) {
@@ -238,9 +247,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             },
             body: JSON.stringify({ role }),
           });
-          if (res.ok) {
-            const data = await res.json();
-            setCurrentUser(data.user);
+          const roleParsed = await parseJsonResponse<{ user?: UserSummary }>(res);
+          if (roleParsed.ok && roleParsed.data?.user) {
+            setCurrentUser(roleParsed.data.user);
           }
         } catch (err) {
           console.error('Role switch error:', err);

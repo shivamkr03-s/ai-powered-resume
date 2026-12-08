@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseJsonResponse } from './api.ts';
 import {
   calculateEligibility,
   computeKeywordMatch,
@@ -106,3 +107,40 @@ test('formatCtcRange and csvEscapeRow format output safely', () => {
   assert.equal(formatCtcRange(15, 15), '₹15 LPA');
   assert.equal(csvEscapeRow(['Mehta, Aarav', '8.9', 'He said "hi"']), '"Mehta, Aarav",8.9,"He said ""hi"""');
 });
+
+test('parseJsonResponse safely handles Vercel plain-text 404, HTML errors, and valid JSON', async () => {
+  const vercel404 = new Response('The page could not be found\n\nNOT_FOUND', {
+    status: 404,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  });
+  const res404 = await parseJsonResponse(vercel404);
+  assert.equal(res404.ok, false);
+  assert.equal(res404.isEndpointMissing, true);
+  assert.ok(res404.error && !res404.error.includes('Unexpected token'));
+
+  const html502 = new Response('<!doctype html><html><body>Bad Gateway</body></html>', {
+    status: 502,
+    headers: { 'content-type': 'text/html' },
+  });
+  const res502 = await parseJsonResponse(html502);
+  assert.equal(res502.ok, false);
+  assert.equal(res502.status, 502);
+  assert.ok(res502.error && !res502.error.includes('<!doctype'));
+
+  const validErr = new Response(JSON.stringify({ error: 'Invalid PDF format.' }), {
+    status: 400,
+    headers: { 'content-type': 'application/json' },
+  });
+  const res400 = await parseJsonResponse(validErr);
+  assert.equal(res400.ok, false);
+  assert.equal(res400.error, 'Invalid PDF format.');
+
+  const validOk = new Response(JSON.stringify({ analysis: { overallScore: 87 } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+  const res200 = await parseJsonResponse<{ analysis: { overallScore: number } }>(validOk);
+  assert.equal(res200.ok, true);
+  assert.equal(res200.data?.analysis.overallScore, 87);
+});
+

@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Calendar, Check, FileSpreadsheet, Plus, Search, Upload, X } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
+import type { JobRecord } from '../types/placeiq.ts';
+import { parseJsonResponse } from '../utils/api.ts';
 import { filterCandidates, formatCtcRange } from '../utils/resumeAnalytics.ts';
 
 type RecruiterTab = 'jobs' | 'candidates' | 'applicants' | 'bulk';
@@ -118,9 +120,9 @@ export const RecruiterDashboard: React.FC = () => {
             deadline: jobForm.deadline,
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setJobs((prev) => [data.job, ...prev]);
+        const parsed = await parseJsonResponse<{ job?: JobRecord }>(res);
+        if (parsed.ok && parsed.data?.job) {
+          setJobs((prev) => [parsed.data!.job!, ...prev]);
           setJobForm({ ...jobForm, title: '', description: '' });
           addToast('success', 'Job posted and submitted for Placement Cell review.');
           return;
@@ -227,10 +229,12 @@ export const RecruiterDashboard: React.FC = () => {
           headers: { Authorization: `Bearer ${idToken}` },
           body: formData,
         });
-        if (res.ok) {
-          const data = await res.json();
-          setBulkResults(data.results || []);
-          addToast('success', `Ranked ${data.results?.length || 0} resumes against JD.`);
+        const parsed = await parseJsonResponse<{
+          results?: { fileName: string; matchScore: number; matchedKeywords: string[]; summary: string }[];
+        }>(res);
+        if (parsed.ok && parsed.data?.results) {
+          setBulkResults(parsed.data.results);
+          addToast('success', `Ranked ${parsed.data.results.length} resumes against JD.`);
           setBulkLoading(false);
           return;
         }

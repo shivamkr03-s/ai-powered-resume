@@ -10,7 +10,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
-import type { ApplicationStatus, JobRecord } from '../types/placeiq.ts';
+import type { ApplicationRecord, ApplicationStatus, JobRecord, MockInterviewRecord } from '../types/placeiq.ts';
+import { parseJsonResponse } from '../utils/api.ts';
 import { calculateEligibility, formatCtcRange } from '../utils/resumeAnalytics.ts';
 import { ResumeAnalyserView } from './ResumeAnalyserView.tsx';
 
@@ -258,9 +259,9 @@ export const CandidateDashboard: React.FC = () => {
           },
           body: JSON.stringify({ jobId: job.id, coverLetter }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setApplications((prev) => [data.application, ...prev]);
+        const parsed = await parseJsonResponse<{ application?: ApplicationRecord }>(res);
+        if (parsed.ok && parsed.data?.application) {
+          setApplications((prev) => [parsed.data!.application!, ...prev]);
           addToast('success', `Applied to ${job.title} at ${job.companyName}`);
           return;
         }
@@ -327,11 +328,11 @@ export const CandidateDashboard: React.FC = () => {
             answer: mockAnswer.trim(),
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setMockInterviews((prev) => [data.session, ...prev]);
+        const parsed = await parseJsonResponse<{ session?: MockInterviewRecord }>(res);
+        if (parsed.ok && parsed.data?.session) {
+          setMockInterviews((prev) => [parsed.data!.session!, ...prev]);
           setMockAnswer('');
-          addToast('success', `Mock interview scored: ${data.session.score}/100`);
+          addToast('success', `Mock interview scored: ${parsed.data.session.score}/100`);
           setMockLoading(false);
           return;
         }
@@ -380,9 +381,9 @@ export const CandidateDashboard: React.FC = () => {
           },
           body: JSON.stringify({ jobId: job.id }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setCoverLetter(data.coverLetter);
+        const parsed = await parseJsonResponse<{ coverLetter?: string }>(res);
+        if (parsed.ok && parsed.data?.coverLetter) {
+          setCoverLetter(parsed.data.coverLetter);
           addToast('success', 'Tailored cover letter generated.');
           setCoverLoading(false);
           return;

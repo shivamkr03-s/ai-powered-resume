@@ -10,6 +10,8 @@ import {
 } from 'recharts';
 import { CheckCircle2, Download, Plus, XCircle } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
+import type { PlacementDriveRecord } from '../types/placeiq.ts';
+import { parseJsonResponse } from '../utils/api.ts';
 import { calculateEligibility, csvEscapeRow, formatCtcRange } from '../utils/resumeAnalytics.ts';
 
 type AdminTab = 'analytics' | 'drives' | 'approvals';
@@ -180,11 +182,11 @@ export const AdminDashboard: React.FC = () => {
             driveDate: driveForm.driveDate,
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setDrives((prev) => [data.drive, ...prev]);
+        const parsed = await parseJsonResponse<{ drive?: PlacementDriveRecord }>(res);
+        if (parsed.ok && parsed.data?.drive) {
+          setDrives((prev) => [parsed.data!.drive!, ...prev]);
           setDriveForm({ ...driveForm, title: '' });
-          addToast('success', `Drive created with ${data.drive.shortlistedCount} eligible candidates.`);
+          addToast('success', `Drive created with ${parsed.data.drive.shortlistedCount} eligible candidates.`);
           return;
         }
       }

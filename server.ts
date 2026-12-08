@@ -20,6 +20,7 @@ import {
   users,
 } from './src/db/schema.ts';
 import { ensureSeedData } from './src/db/seed.ts';
+import { DEMO_PUBLIC_OVERVIEW } from './src/db/demoFallback.ts';
 import { extractResumeText } from './src/lib/fileParser.ts';
 import {
   analyzeResumeWithAI,
@@ -83,6 +84,10 @@ app.get('/api/health', (_req, res) => {
 
 // Public overview endpoint (read-only seeded platform preview for landing + demo explorer)
 app.get('/api/public/overview', async (_req, res) => {
+  if (!process.env.SQL_HOST) {
+    return res.json(DEMO_PUBLIC_OVERVIEW);
+  }
+
   try {
     await ensureSeededSafely();
 
@@ -126,8 +131,8 @@ app.get('/api/public/overview', async (_req, res) => {
       users: allUsers,
     });
   } catch (err) {
-    console.error('Error loading public overview:', err);
-    res.status(500).json({ error: 'Unable to load placement platform data.' });
+    console.error('Error loading public overview (returning demo snapshot):', err);
+    res.json(DEMO_PUBLIC_OVERVIEW);
   }
 });
 
@@ -860,7 +865,24 @@ app.get('/api/admin/reports/export', requireAuth, requireRole('admin'), async (_
   }
 });
 
-// Vite dev middleware or static production serving
+// Ensure unmatched /api/* routes and Multer/upload errors always return valid JSON
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({
+      error: 'File exceeds the 5 MB limit. Please compress your resume and try again.',
+    });
+  }
+  console.error('API middleware error:', err);
+  res.status(err?.status || 500).json({
+    error: err?.message || 'Unexpected server error while processing API request.',
+  });
+});
+
+// Vite dev middleware or static production serving (skipped in Vercel serverless runtime)
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -883,7 +905,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server startup failed:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL && !process.env.SKIP_SERVER_LISTEN) {
+  startServer().catch((err) => {
+    console.error('Server startup failed:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

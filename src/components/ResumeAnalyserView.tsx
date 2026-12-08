@@ -10,7 +10,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { ResumeAnalysisRecord } from '../types/placeiq.ts';
-import { validateFileMetadata } from '../utils/resumeAnalytics.ts';
+import { parseJsonResponse } from '../utils/api.ts';
+import {
+  buildDeterministicFallbackAnalysis,
+  validateFileMetadata,
+} from '../utils/resumeAnalytics.ts';
 import {
   CategoryRadarChart,
   CircularScoreGauge,
@@ -143,12 +147,62 @@ export const ResumeAnalyserView: React.FC<{ compactDemo?: boolean }> = ({
         body: formData,
       });
 
-      const payload = await response.json();
-      if (!response.ok) {
-        throw new Error(payload.error || 'Resume analysis failed.');
+      const parsed = await parseJsonResponse<{
+        analysis?: ResumeAnalysisRecord;
+        resume?: any;
+        extractedTextPreview?: string;
+        error?: string;
+      }>(response);
+
+      if (!parsed.ok || !parsed.data?.analysis) {
+        // If deployed on a static-only host where /api/* returns 404, allow pasted text or .txt files to analyse client-side cleanly
+        if (parsed.isEndpointMissing) {
+          let offlineText = resumeText.trim();
+          if (offlineText.length < 40 && selectedFile?.name.toLowerCase().endsWith('.txt')) {
+            offlineText = (await selectedFile.text()).trim();
+          }
+          if (offlineText.length >= 40) {
+            const fallback = buildDeterministicFallbackAnalysis(
+              offlineText,
+              targetRole,
+              jobDescription.trim() || undefined
+            );
+            const demoId = Date.now();
+            const fallbackRecord: ResumeAnalysisRecord = {
+              id: demoId,
+              resumeId: demoId,
+              userId: 0,
+              createdAt: new Date().toISOString(),
+              ...fallback,
+            };
+            setActiveAnalysis(fallbackRecord);
+            setResumes((prev) => [
+              {
+                id: demoId,
+                userId: 0,
+                fileName: selectedFile?.name || `${targetRole.replace(/\s+/g, '_')}_Draft.txt`,
+                fileType: 'txt',
+                fileSize: offlineText.length,
+                extractedText: offlineText.slice(0, 400),
+                targetRole,
+                version: prev.length + 1,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ]);
+            setAnalyses((prev) => [fallbackRecord, ...prev]);
+            addToast('success', `Analysis complete — Overall Score ${fallbackRecord.overallScore}/100`);
+            return;
+          }
+          throw new Error(
+            'PDF/DOCX upload API is unavailable on this host (HTTP 404). Paste your resume text below to run an instant analysis.'
+          );
+        }
+        throw new Error(parsed.error || 'Resume analysis failed.');
       }
 
-      const newAnalysis: ResumeAnalysisRecord = payload.analysis;
+      const payload = parsed.data;
+      const newAnalysis: ResumeAnalysisRecord = payload.analysis!;
       setActiveAnalysis(newAnalysis);
 
       if (payload.resume) {
